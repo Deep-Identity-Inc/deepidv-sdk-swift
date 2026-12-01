@@ -230,6 +230,25 @@ final class AVFoundationCameraController: NSObject, CameraController, @unchecked
         continuation.finish()
     }
 
+    /// Holds the white balance at its current gains (`true`) or hands it back to
+    /// continuous auto (`false`). Custom liveness locks it while the screen
+    /// flashes colors, so the camera can't correct away the cast the server
+    /// measures. A no-op where the device doesn't support the mode.
+    func setWhiteBalanceLocked(_ locked: Bool) {
+        sessionQueue.async {
+            guard
+                let device = self.session.inputs
+                    .compactMap({ ($0 as? AVCaptureDeviceInput)?.device })
+                    .first(where: { $0.hasMediaType(.video) }),
+                (try? device.lockForConfiguration()) != nil
+            else { return }
+            defer { device.unlockForConfiguration() }
+            let mode: AVCaptureDevice.WhiteBalanceMode =
+                locked ? .locked : .continuousAutoWhiteBalance
+            if device.isWhiteBalanceModeSupported(mode) { device.whiteBalanceMode = mode }
+        }
+    }
+
     /// Starts recording the video feed to a replay clip (custom-liveness only —
     /// the document/selfie flows never call this). Safe to call once per run.
     func startRecording() {

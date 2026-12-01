@@ -53,10 +53,16 @@ struct FaceCaptureOverlay: View {
                     .opacity(flashColor == nil ? 1 : 0)
 
                 if let flashColor {
-                    // Over everything but the words, so the screen casts the color
-                    // while the face stays visible to keep it centered.
-                    Color(hex: flashColor).opacity(0.6)
-                        .transition(.opacity)
+                    // Over everything but the words. Solid outside the oval so
+                    // the screen casts as much of the color as it can (the
+                    // server measures that cast on the face); tinted inside it
+                    // so the face stays visible to keep it centered.
+                    ZStack {
+                        Color(hex: flashColor).opacity(0.6)
+                        CutoutShape(hole: oval, cornerRadius: 0, oval: true)
+                            .fill(Color(hex: flashColor), style: FillStyle(eoFill: true))
+                    }
+                    .transition(.opacity)
                 }
 
                 ovalGuide(oval)

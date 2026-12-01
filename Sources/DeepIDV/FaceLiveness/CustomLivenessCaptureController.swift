@@ -3,6 +3,7 @@
 import AVFoundation
 import DeepIDVCore
 import Foundation
+import UIKit
 
 /// One captured frame's metadata, uploaded as `timeline.json` alongside the JPEGs.
 struct TimelineEntry: Encodable, Sendable, Equatable {
@@ -19,6 +20,61 @@ struct CaptureResult: Sendable, Equatable {
     let frames: [Data]
     let timeline: [TimelineEntry]
     let clip: Data?
+}
+
+/// The **pure** timing for the flashing-colors challenge, driven by the video
+/// frame stream: show each color at its scripted offset, then take the first
+/// streamed frame at least `settle` seconds after it went up.
+///
+/// Frames come from the video stream, not the photo output: on-device replay
+/// clips show the face takes on a new color within ~100 ms, but a photo
+/// requested 200 ms after the switch still came back lit by the PREVIOUS color
+/// (zero-shutter-lag photos are taken from a buffer of earlier frames), which
+/// sank the server's color correlation on genuine captures.
+struct LightCaptureSchedule {
+    enum Action: Equatable {
+        case wait
+        case show(index: Int, color: String)
+        case capture(index: Int, color: String)
+        case done
+    }
+
+    private let steps: [ChallengeStep]
+    private let settle: TimeInterval
+    private(set) var step = 0
+    private var shownAt: TimeInterval?
+    /// When the previous color actually went up, and its scripted offset.
+    private var lastShow: (at: TimeInterval, atMs: Int)?
+
+    init(script: ChallengeScript, settle: TimeInterval) {
+        self.steps = script.steps.filter { $0.kind == "color" && $0.color != nil }
+        self.settle = settle
+    }
+
+    var colorCount: Int { steps.count }
+
+    /// What to do on a frame arriving `elapsed` seconds into the light phase.
+    mutating func next(at elapsed: TimeInterval) -> Action {
+        guard step < steps.count, let color = steps[step].color else { return .done }
+        guard let shownAt else {
+            // Each color is due its scripted gap after the previous one actually
+            // went up, not at a fixed offset from the phase start: if the frame
+            // stream stalls (seen on device: ~2 s with no frames as the phase
+            // began), fixed offsets all fall due at once and every later color
+            // gets only `settle` on screen.
+            let atMs = steps[step].atMs
+            let due = lastShow.map { $0.at + Double(atMs - $0.atMs) / 1000 } ?? Double(atMs) / 1000
+            guard elapsed >= due else { return .wait }
+            self.shownAt = elapsed
+            lastShow = (elapsed, atMs)
+            return .show(index: step, color: color)
+        }
+        guard elapsed - shownAt >= settle else { return .wait }
+        let index = step
+        step += 1
+        self.shownAt = nil
+        return .capture(index: index, color: color)
+    }
 }
 
 /// The **pure** challenge choreography — no camera, no UI, so it is unit-tested.
@@ -116,7 +172,13 @@ final class CustomLivenessCaptureController: ObservableObject {
 
     private static let framingTimeout: TimeInterval = 20
     private static let movementTimeout: TimeInterval = 10
-    private static let lightCaptureLagMs: UInt64 = 200
+    /// How long a flashed color stays up before its frame is taken. Steps are
+    /// 1000 ms apart; the face settles on the new color within ~100 ms of the
+    /// switch (plus the overlay's 150 ms fade), so mid-step is safely clear of
+    /// both transitions.
+    private static let lightSettle: TimeInterval = 0.5
+    /// Upper bound on the light phase, should the frame stream stall.
+    private static let lightTimeout: TimeInterval = 10
 
     init(
         controller: any CameraController,
@@ -204,24 +266,58 @@ final class CustomLivenessCaptureController: ObservableObject {
     private func runLight(
         frames: inout [Data], timeline: inout [TimelineEntry], startedAt: Date
     ) async throws {
+        var schedule = LightCaptureSchedule(script: script, settle: Self.lightSettle)
+        guard schedule.colorCount > 0 else { return }
+
+        // The screen is the light source: run it at full brightness, and hold
+        // the camera's white balance so it can't neutralize the cast the check
+        // measures. Both are put back however the phase ends.
+        let camera = controller as? AVFoundationCameraController
+        let brightness = ScreenBrightnessBoost()
+        camera?.setWhiteBalanceLocked(true)
+        brightness.raise()
+        defer {
+            activeColor = nil
+            brightness.restore()
+            camera?.setWhiteBalanceLocked(false)
+        }
+
         let phaseStart = Date()
-        let colors = script.steps.filter { $0.kind == "color" && $0.color != nil }
-        for (index, step) in colors.enumerated() {
-            guard let color = step.color else { continue }
-            // Wait until this color's scheduled offset, then show it.
-            let target = phaseStart.addingTimeInterval(Double(step.atMs) / 1000)
-            let wait = target.timeIntervalSinceNow
-            if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-            activeColor = color
-            try await Task.sleep(nanoseconds: Self.lightCaptureLagMs * 1_000_000)
-            if let data = try await captureStillData(fallback: nil) {
+        frameLoop: for await frame in controller.frames {
+            let elapsed = Date().timeIntervalSince(phaseStart)
+            if elapsed > Self.lightTimeout { break frameLoop }
+            switch schedule.next(at: elapsed) {
+            case .wait:
+                continue
+            case .show(_, let color):
+                activeColor = color
+            case .capture(let index, let color):
+                guard let data = encodedData(frame) else {
+                    throw DeepIDVError.captureFailed("Liveness capture failed. Please try again.")
+                }
                 timeline.append(TimelineEntry(
                     index: frames.count, atMs: msSince(startedAt), kind: "color", value: color))
                 frames.append(data)
+                progress = Double(index + 1) / Double(schedule.colorCount)
+                if index + 1 == schedule.colorCount { break frameLoop }
+            case .done:
+                break frameLoop
             }
-            progress = Double(index + 1) / Double(colors.count)
         }
-        activeColor = nil
+        // One frame per color, in order, or the server can't line them up.
+        guard frames.count == schedule.colorCount else {
+            throw DeepIDVError.captureFailed("Liveness check timed out. Please try again.")
+        }
+    }
+
+    /// JPEG bytes for a streamed frame, or `nil` if it can't be encoded.
+    private func encodedData(_ frame: CameraFrame) -> Data? {
+        guard let file = try? encoder.encode(frame) else { return nil }
+        switch file {
+        case .data(let d): return d
+        case .base64(let s): return Data(base64Encoded: s)
+        case .fileURL(let u): return try? Data(contentsOf: u)
+        }
     }
 
     /// Captures a dedicated high-res still (falling back to the streamed frame),
@@ -245,4 +341,27 @@ final class CustomLivenessCaptureController: ObservableObject {
     }
 
     private func msSince(_ date: Date) -> Int { Int(Date().timeIntervalSince(date) * 1000) }
+}
+
+/// Turns the screen to full brightness for the flashing-colors challenge and
+/// puts the user's level back afterwards.
+@MainActor
+private final class ScreenBrightnessBoost {
+    private var saved: (screen: UIScreen, brightness: CGFloat)?
+
+    func raise() {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard
+            let screen = (scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)?
+                .screen
+        else { return }
+        saved = (screen, screen.brightness)
+        screen.brightness = 1
+    }
+
+    func restore() {
+        guard let saved else { return }
+        saved.screen.brightness = saved.brightness
+        self.saved = nil
+    }
 }
