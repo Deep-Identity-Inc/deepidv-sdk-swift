@@ -48,6 +48,7 @@ struct CaptureRunView: View {
                     centered: capture.centeringDone, tooClose: capture.tooClose,
                     flashing: capture.activeColor != nil),
                 progress: capture.centeringDone ? capture.progress : nil,
+                countdown: capture.countdown,
                 flashColor: capture.activeColor,
                 onCancel: onCancel)
         }

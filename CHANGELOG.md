@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The movement liveness challenge now runs on a timer, matching the web flow.
+  Once the face is centered, four frames are taken from the video stream at
+  set points across the challenge's duration (four seconds by default),
+  instead of when the face crosses closeness thresholds. Every attempt takes
+  the same time, and a sudden jump in closeness can no longer take several
+  near-identical frames at once. The ring around the oval fills with the clock,
+  and a countdown shows under the oval.
+
 ### Fixed
 
 - The flashing-colors liveness challenge failed on genuine captures. Each
