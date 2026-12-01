@@ -19,6 +19,8 @@ struct FaceCaptureOverlay: View {
     var tone: CaptureLayout.Tone = .idle
     /// 0–1 around the oval, or `nil` for no ring.
     var progress: Double? = nil
+    /// Seconds left in a timed capture, shown under the oval; `nil` for none.
+    var countdown: TimeInterval? = nil
     /// A color the whole screen shows (the light check), as hex.
     var flashColor: String? = nil
     /// The photo just taken, frozen in the oval.
@@ -53,10 +55,16 @@ struct FaceCaptureOverlay: View {
                     .opacity(flashColor == nil ? 1 : 0)
 
                 if let flashColor {
-                    // Over everything but the words, so the screen casts the color
-                    // while the face stays visible to keep it centered.
-                    Color(hex: flashColor).opacity(0.6)
-                        .transition(.opacity)
+                    // Over everything but the words. Solid outside the oval so
+                    // the screen casts as much of the color as it can (the
+                    // server measures that cast on the face); tinted inside it
+                    // so the face stays visible to keep it centered.
+                    ZStack {
+                        Color(hex: flashColor).opacity(0.6)
+                        CutoutShape(hole: oval, cornerRadius: 0, oval: true)
+                            .fill(Color(hex: flashColor), style: FillStyle(eoFill: true))
+                    }
+                    .transition(.opacity)
                 }
 
                 ovalGuide(oval)
@@ -67,7 +75,20 @@ struct FaceCaptureOverlay: View {
 
                 Kit.SecureNote(onCamera: true)
                     .position(x: geo.size.width / 2, y: oval.maxY + 36)
-                    .opacity(flashColor == nil ? 1 : 0)
+                    .opacity(flashColor == nil && countdown == nil ? 1 : 0)
+
+                if let countdown {
+                    // Tenths, in fixed-width digits so the label doesn't jitter.
+                    // Hidden from VoiceOver: a ticking value would be read out
+                    // continuously.
+                    Text(String(format: "%.1fs", countdown))
+                        .font(theme.typography.heading(size: 22).weight(.semibold).monospacedDigit())
+                        .foregroundStyle(theme.colors.grey.s50)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 1)
+                        .position(x: geo.size.width / 2, y: oval.maxY + 36)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: flashColor)
         }

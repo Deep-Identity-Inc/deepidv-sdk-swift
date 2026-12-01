@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The movement liveness challenge now runs on a timer, matching the web flow.
+  Once the face is centered, four frames are taken from the video stream at
+  set points across the challenge's duration (four seconds by default),
+  instead of when the face crosses closeness thresholds. Every attempt takes
+  the same time, and a sudden jump in closeness can no longer take several
+  near-identical frames at once. The ring around the oval fills with the clock,
+  and a countdown shows under the oval.
+- Headless movement liveness guidance (`faceProbe(_:)`, `FaceProbe`, and the
+  README's new "Headless movement liveness" section) now recommends taking the
+  `checkMovementLiveness` frames on a timer once the face is centered, rather
+  than when `widthRatio` crosses thresholds. No API changes.
+
+### Fixed
+
+- The flashing-colors liveness challenge failed on genuine captures. Each
+  color's frame is now taken from the camera's video stream half a second
+  after the color goes up, instead of a photo that came back lit by the
+  previous color. During the flashes the screen runs at full brightness, the
+  color fills the screen outside the face oval, and the camera's white balance
+  is held so it can't correct the color away.
+
 ## [1.3.1] - 2026-11-24
 
 Recognizes 31 more documents: Latin American ID cards and driver's licenses,

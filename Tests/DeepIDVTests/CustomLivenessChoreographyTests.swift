@@ -27,25 +27,11 @@ struct CustomLivenessChoreographyTests {
         #expect(choreo.centeringDone == false)
     }
 
-    @Test func movementCheckpointsFireOnceAsProximityGrows() {
-        var choreo = LivenessChoreography(script: .movement)
-        for _ in 0..<LivenessChoreography.holdCenteredFrames {
-            _ = choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: 0.30, centerOffset: 0.05))
-        }
-        // grow from start(0.30) toward target(0.55): collect every checkpoint fired
-        var fires: [Double] = []
-        for ratio in stride(from: 0.30, through: 0.56, by: 0.02) {
-            fires += choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: ratio, centerOffset: 0.05)).checkpointsToCapture
-        }
-        #expect(Set(fires) == Set(LivenessChoreography.movementCheckpoints))  // each checkpoint exactly once
-        #expect(choreo.movementComplete == true)
-    }
-
     // MARK: Start distance (movement challenge)
 
     @Test func movementCenteringWaitsForTheFaceToMoveBack() {
         var choreo = LivenessChoreography(script: .movement)
-        var tick = LivenessChoreography.Tick(centeringDone: false, progress: 0, checkpointsToCapture: [])
+        var tick = LivenessChoreography.Tick(centeringDone: false)
         for _ in 0..<LivenessChoreography.holdCenteredFrames * 2 {
             tick = choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: 0.55, centerOffset: 0.05))
         }
@@ -77,35 +63,11 @@ struct CustomLivenessChoreographyTests {
             challengeType: .faceMovementAndLight, durationMs: 4000,
             steps: [ChallengeStep(kind: "color", atMs: 0, color: "#FF0000")])
         var choreo = LivenessChoreography(script: light)
-        var tick = LivenessChoreography.Tick(centeringDone: false, progress: 0, checkpointsToCapture: [])
+        var tick = LivenessChoreography.Tick(centeringDone: false)
         for _ in 0..<LivenessChoreography.holdCenteredFrames {
             tick = choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: 0.60, centerOffset: 0.05))
         }
         #expect(tick.centeringDone == true)
         #expect(tick.tooClose == false)
-    }
-
-    /// The server passes a movement capture only when the mean face size of the
-    /// last two frames is at least 1.15× the first two (`PASS_GROWTH`). From the
-    /// widest allowed start, a steady approach must clear that with room to spare.
-    @Test func widestAllowedStartStillClearsTheServerGrowthGate() {
-        var choreo = LivenessChoreography(script: .movement)
-        let start = LivenessChoreography.maxStartFaceWidthRatio
-        for _ in 0..<LivenessChoreography.holdCenteredFrames {
-            _ = choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: start, centerOffset: 0.05))
-        }
-
-        var capturedWidths: [Double] = []
-        var ratio = start
-        while !choreo.movementComplete, ratio <= 0.60 {
-            let tick = choreo.ingest(FaceQuality(faceCount: 1, faceWidthRatio: ratio, centerOffset: 0.05))
-            capturedWidths += tick.checkpointsToCapture.map { _ in ratio }
-            ratio += 0.005
-        }
-
-        #expect(capturedWidths.count == LivenessChoreography.movementCheckpoints.count)
-        let first = (capturedWidths[0] + capturedWidths[1]) / 2
-        let last = (capturedWidths[2] + capturedWidths[3]) / 2
-        #expect(last / first >= 1.2)
     }
 }
