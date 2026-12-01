@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same time, and a sudden jump in closeness can no longer take several
   near-identical frames at once. The ring around the oval fills with the clock,
   and a countdown shows under the oval.
+- Headless movement liveness guidance (`faceProbe(_:)`, `FaceProbe`, and the
+  README's new "Headless movement liveness" section) now recommends taking the
+  `checkMovementLiveness` frames on a timer once the face is centered, rather
+  than when `widthRatio` crosses thresholds. No API changes.
 
 ### Fixed
 

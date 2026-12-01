@@ -268,7 +268,8 @@ public struct DeepIDVClient: Sendable {
     /// Runs custom face-MOVEMENT liveness headlessly: you capture an ordered
     /// "move closer" sequence (the face growing larger frame to frame) in your own
     /// camera + UI, and the SDK uploads it and returns the server's verdict — no
-    /// SDK chrome. Pair with ``faceProbe(_:)`` to time the capture.
+    /// SDK chrome. Pair with ``faceProbe(_:)`` to know when the face is ready,
+    /// then capture the frames on a timer (see ``faceProbe(_:)``).
     ///
     /// `sessionID` references a workflow session whose current step is face
     /// liveness, usually created by your backend with
@@ -311,10 +312,20 @@ public struct DeepIDVClient: Sendable {
 
     /// On-device face detection for one camera frame — stateless and local (no
     /// network, no session). Call it per frame in your own capture loop to drive a
-    /// "center your face → move closer" UI and decide when to grab a
-    /// ``checkMovementLiveness(sessionID:frames:clip:)`` frame (e.g. capture
-    /// each time ``FaceProbe/widthRatio`` crosses the next step between
-    /// ``FaceProbe/centeredMinWidth`` and ``FaceProbe/closeTargetWidth``).
+    /// "center your face → move closer" UI and to decide when the capture can
+    /// start: one face, ``FaceProbe/centerOffset`` at most
+    /// ``FaceProbe/centeredMaxOffset``, and ``FaceProbe/widthRatio`` at least
+    /// ``FaceProbe/centeredMinWidth`` but not much past 0.40, held for about a
+    /// second, so the face has room left to approach.
+    ///
+    /// Then take the ``checkMovementLiveness(sessionID:frames:clip:)`` frames on
+    /// a timer, not on proximity: four frames evenly spaced over about four
+    /// seconds (each one a third of the window after the previous), whatever
+    /// `widthRatio` reads. Capturing when `widthRatio` crosses thresholds takes
+    /// several near-identical frames at once whenever proximity jumps between
+    /// frames, and the server then sees no approach to score. The server passes
+    /// the attempt when the face in the last frames is clearly larger than in
+    /// the first, so prompt the user to keep moving closer for the whole window.
     public func faceProbe(_ pixelBuffer: CVPixelBuffer) -> FaceProbe {
         FaceProbe(
             VisionFaceFrameEvaluator().quality(of: CameraFrame(index: 0, pixelBuffer: pixelBuffer)))

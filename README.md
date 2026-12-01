@@ -430,10 +430,42 @@ CustomFaceLivenessView(client: client, sessionID: sessionID) { result in
   workflow steps in order and rejects an out-of-order submission with
   `.conflict`.
 - A not-live result offers **Try again** in the view.
-- **Headless.** `client.checkMovementLiveness(sessionID:frames:clip:)` scores
-  3–8 frames you captured yourself (movement challenge only). Use
-  `client.faceProbe(_:)` on each camera frame to decide when to capture, and
-  `client.makeMovementReplayRecorder()` to attach an optional replay clip.
+
+### Headless movement liveness
+
+To use your own camera and screens, capture the frames yourself and let
+`client.checkMovementLiveness(sessionID:frames:clip:)` upload and score them.
+It takes 3–8 frames in capture order and runs the **movement challenge only**;
+a step configured for the flashing-colors challenge fails with `.validation`.
+
+1. On each camera frame, call `client.faceProbe(_:)`. Start capturing once
+   there's exactly one face, centered (`centerOffset ≤ FaceProbe.centeredMaxOffset`),
+   between `FaceProbe.centeredMinWidth` and about `0.40` wide, held for about a
+   second. A face that starts closer has no room left to approach.
+2. Take the frames **on a timer**, not on proximity: four frames evenly spaced
+   over about four seconds, each a third of the window after the previous one,
+   while you prompt the user to slowly move closer. Don't capture when
+   `widthRatio` crosses thresholds: when proximity jumps between frames,
+   several thresholds fire at once, the frames come out nearly identical, and
+   the server sees no approach.
+3. Optionally, feed every frame of the window to a recorder from
+   `client.makeMovementReplayRecorder()` and pass its `finish()` bytes as
+   `clip`.
+
+```swift
+let probe = client.faceProbe(pixelBuffer)       // every frame
+recorder.append(pixelBuffer)                    // every frame while capturing
+// … four JPEGs taken ~1.33 s apart …
+let result = try await client.checkMovementLiveness(
+    sessionID: sessionID,
+    frames: jpegs.map { .data($0) },
+    clip: await recorder.finish()
+)
+print(result.passed)
+```
+
+The server passes the attempt when the face in the last frames is clearly
+larger (about 1.15×) than in the first.
 
 ## Re-verify Flow
 

@@ -17,7 +17,9 @@ public struct FaceProbe: Sendable, Equatable {
     public static let centeredMaxOffset = 0.20
     /// `widthRatio ≥ this` is close enough to start the move-closer capture.
     public static let centeredMinWidth = 0.25
-    /// `widthRatio` at "fully close" — the top of the move-closer range.
+    /// `widthRatio` at the end of a good approach — useful for a "closer"
+    /// meter in your UI. Don't time the capture on it: take the frames on a
+    /// timer (see ``DeepIDVClient/faceProbe(_:)``).
     public static let closeTargetWidth = 0.55
 
     init(faceCount: Int, widthRatio: Double, centerOffset: Double) {
